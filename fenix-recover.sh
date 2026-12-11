@@ -25,6 +25,10 @@ INPUT=""
 OUTDIR=""
 MODE_FOREMOST=1
 MODE_PHOTOREC=1
+ACQUIRE=0
+ACQUIRE_ONLY=0
+ANDROID_SERIAL="auto"
+ANDROID_ROOT="/storage/emulated/0"
 
 # Load config
 CONFIG_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/fenix-recover"
@@ -51,6 +55,8 @@ OPCIONAL:
   --foremost-only           Solo ejecutar Foremost
   --photorec-only           Solo ejecutar PhotoRec
   --ddrescue                Crear imagen con ddrescue antes de tallar
+  --android=<serial|auto>   Adquirir almacenamiento Android vía adb (fase 0)
+  --acquire-only            Solo inventariar el almacenamiento (no carvar)
   --no-validate             Skip validación de archivos
   --validate-only           Solo validar salida existente
   -q                        Modo silencioso
@@ -61,6 +67,8 @@ EJEMPLOS:
   sudo ./fenix-recover.sh -i /dev/sdb -t jpg,pdf --ddrescue
   ./fenix-recover.sh -i imagen.dd -o ~/recuperado
   ./fenix-recover.sh --validate-only -o ~/recuperado
+  ./fenix-recover.sh --android=auto --acquire-only -o ~/inventario_android
+  ./fenix-recover.sh --android=R58M123ABC -i /dev/sdb -o ~/recuperado
 EOF
     exit 0
 }
@@ -307,13 +315,32 @@ show_stats() {
     warn "Para comprimir: tar czf ${outdir}.tar.gz -C \"$(dirname "$outdir")\" \"$(basename "$outdir")\""
 }
 
+run_acquire() {
+    local outdir="$1" serial="$2" root="$3"
+    log "=== FASE 0: Adquisición Android ==="
+    local py="$SCRIPT_DIR/fenix-acquire.py"
+    if [[ ! -f "$py" ]]; then
+        err "fenix-acquire.py no encontrado"
+        return 1
+    fi
+    local args=(--source adb --root "$root" --dest "$outdir/android_pull" --sizes --json "$outdir/android_inventory.json")
+    [[ -n "$serial" && "$serial" != "auto" ]] && args+=(--serial "$serial")
+    log "Ejecutando: adb pull $root -> $outdir/android_pull"
+    python3 "$py" "${args[@]}" || return 1
+    log "Inventario guardado en $outdir/android_inventory.json"
+}
+
 # ---- MAIN ----
 
 # Help check before sudo
-for arg in "$@"; do [[ "$arg" == "-h" || "$arg" == "--help" ]] && usage; done
+PRESUDO_ACQUIRE_ONLY=0
+for arg in "$@"; do
+    [[ "$arg" == "-h" || "$arg" == "--help" ]] && usage
+    [[ "$arg" == "--acquire-only" ]] && PRESUDO_ACQUIRE_ONLY=1
+done
 
-# Auto-sudo
-if [[ $EUID -ne 0 ]]; then
+# Auto-sudo (el inventario de solo lectura no requiere root)
+if [[ $EUID -ne 0 && $PRESUDO_ACQUIRE_ONLY -eq 0 ]]; then
     echo "[!] $APP necesita privilegios root. Re-ejecutando con sudo..."
     exec sudo "$0" "$@"
 fi
@@ -340,6 +367,8 @@ else
             --foremost-only) MODE_PHOTOREC=0; shift ;;
             --photorec-only) MODE_FOREMOST=0; shift ;;
             --ddrescue) DDRESCUE=1; shift ;;
+            --android=*) ACQUIRE=1; ANDROID_SERIAL="${1#*=}"; shift ;;
+            --acquire-only) ACQUIRE=1; ACQUIRE_ONLY=1; MODE_FOREMOST=0; MODE_PHOTOREC=0; VALIDATE=0; shift ;;
             --no-validate) VALIDATE=0; shift ;;
             --validate-only) MODE_FOREMOST=0; MODE_PHOTOREC=0; VALIDATE=1; INPUT=""; shift ;;
             -q) QUIET=1; shift ;;
@@ -363,11 +392,25 @@ log "$APP v$VERSION"
 log "Input:  ${INPUT:-N/A (validate-only)}"
 log "Output: $OUTDIR"
 log "Tipos:  $TYPES"
+[[ $ACQUIRE -eq 1 ]] && log "Android: serial=${ANDROID_SERIAL} root=${ANDROID_ROOT}"
 echo ""
 
-check_deps
-[[ -n "$INPUT" ]] && validate_input "$INPUT"
+if [[ $ACQUIRE_ONLY -eq 1 ]]; then
+    command -v python3 &>/dev/null || { err "python3 es requerido"; exit 1; }
+else
+    check_deps
+    [[ -n "$INPUT" ]] && validate_input "$INPUT"
+fi
 mkdir -p "$OUTDIR"
+
+# Adquisición Android (fase 0)
+if [[ $ACQUIRE -eq 1 ]]; then
+    run_acquire "$OUTDIR" "$ANDROID_SERIAL" "$ANDROID_ROOT" || { err "Adquisición Android falló"; exit 1; }
+    if [[ $ACQUIRE_ONLY -eq 1 ]]; then
+        show_stats "$OUTDIR"
+        exit 0
+    fi
+fi
 
 # ddrescue
 if [[ $DDRESCUE -eq 1 && -n "$INPUT" && -b "$INPUT" ]]; then
