@@ -1,7 +1,7 @@
 [project]
 name = "fenix-recover"
-version = "1.0.0"
-description = "Herramienta forense de recuperación de datos - fusiona Foremost y PhotoRec con deduplicación y validación"
+version = "1.1.0"
+description = "Herramienta forense de recuperación de datos: adquisición Android + Foremost/PhotoRec con deduplicación y validación"
 requires-python = ">=3.10"
 dependencies = [
     "Pillow>=10.0",

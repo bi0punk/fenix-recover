@@ -16,6 +16,7 @@ Super script de recuperación de datos que fusiona Foremost y PhotoRec en una so
 - [Instalación](#instalación)
 - [Uso](#uso)
 - [Flags](#flags)
+- [Adquisición Android](#adquisición-android)
 - [Estructura de salida](#estructura-de-salida)
 - [Advertencias](#advertencias)
 - [Tests / CI](#tests--ci)
@@ -29,6 +30,7 @@ Super script de recuperación de datos que fusiona Foremost y PhotoRec en una so
 - **Validación** — clasifica archivos en `valid/`, `repaired/`, `corrupt/` según tipo (JPEG, PNG, MP4, ZIP, PDF, documentos, texto...)
 - **Reparación** — intenta reparar JPEG truncado, remux MP4 y reparar ZIP (`zip -F`)
 - **ddrescue opcional** — creación de imagen antes de tallar
+- **Adquisición Android** — inventario y copia del almacenamiento vía `adb` (fase 0 opcional)
 - **Reporte JSON** de dedup y validación
 - **Configurable** vía flags o archivo `fenix-recover.conf`
 
@@ -36,6 +38,9 @@ Super script de recuperación de datos que fusiona Foremost y PhotoRec en una so
 
 ```mermaid
 flowchart TD
+  ADB{¿--android?} -->|sí| ACQ[Fase 0: adb pull + inventario JSON]
+  ACQ --> IN
+  ADB -->|no| IN
   IN[INPUT: /dev/sdb o imagen.dd]
   DD{¿--ddrescue?} -->|sí| IMG[disk_image.dd + ddrescue.log]
   IMG --> F1
@@ -56,6 +61,7 @@ Flujo: las fases de carvado (Foremost y PhotoRec) generan archivos en `.tmp/`; l
 
 | Componente | Tecnología |
 |---|---|
+| Adquisición | adb + Python (`fenix-acquire.py`) |
 | Orquestación | Bash (`fenix-recover.sh`) |
 | Carvado | Foremost + PhotoRec (testdisk) |
 | Dedup | Python (`fenix-dedup.py`) + SQLite |
@@ -68,11 +74,15 @@ Flujo: las fases de carvado (Foremost y PhotoRec) generan archivos en `.tmp/`; l
 ```
 fenix-recover/
 ├── fenix-recover.sh        # Orquestador principal (Bash)
+├── fenix-acquire.py        # Fase 0: adquisición/inventario Android (adb)
 ├── fenix-dedup.py          # Deduplicación y copia a salida única
 ├── fenix-validate.py       # Validación y reparación de archivos
 ├── fenix-recover.conf      # Configuración por defecto
 ├── VERSION
+├── modules/
+│   └── android-acquire/    # Código original de android-dumper (historial)
 ├── tests/
+│   ├── test_acquire.py
 │   ├── test_dedup.py
 │   └── test_validate.py
 ├── requirements.txt        # Pillow
@@ -88,10 +98,13 @@ fenix-recover/
 - Linux (Debian/Ubuntu, Arch, etc.)
 - `foremost`, `photorec` (testdisk), `python3` (3.10+)
 - `ddrescue` (opcional, para crear imagen antes de tallar)
+- `adb` (opcional, para adquisición Android: `android-tools-adb`)
 - Pillow (`pip install -r requirements.txt`)
 
 ```bash
 sudo apt-get install foremost testdisk python3 ddrescue
+# Opcional para adquisición Android:
+sudo apt-get install android-tools-adb
 pip install -r requirements.txt
 ```
 
@@ -115,6 +128,12 @@ sudo ./fenix-recover.sh -i /dev/sdb --ddrescue
 
 # Solo validar una salida existente
 ./fenix-recover.sh --validate-only -o ~/recuperado
+
+# Solo inventariar un Android (sin carvar, sin root)
+./fenix-recover.sh --android=auto --acquire-only -o ~/inventario_android
+
+# Adquirir un Android y luego recuperar un dispositivo
+./fenix-recover.sh --android=R58M123ABC -i /dev/sdb -o ~/recuperado
 ```
 
 ## Flags
@@ -127,9 +146,40 @@ sudo ./fenix-recover.sh -i /dev/sdb --ddrescue
 | `--foremost-only` | Solo ejecutar Foremost |
 | `--photorec-only` | Solo ejecutar PhotoRec |
 | `--ddrescue` | Crear imagen con ddrescue antes de tallar |
+| `--android=<serial\|auto>` | Adquirir almacenamiento Android vía adb (fase 0) |
+| `--acquire-only` | Solo inventariar el almacenamiento (no carvar ni validar) |
 | `--no-validate` | Skip validación de archivos |
 | `--validate-only` | Solo validar salida existente |
 | `-q` | Modo silencioso |
+
+## Adquisición Android
+
+La fase 0 (`fenix-acquire.py`, heredada de `android-dumper`) inventaría el
+almacenamiento de un dispositivo Android antes del carving:
+
+1. `adb pull` del árbol indicado (por defecto `/storage/emulated/0`).
+2. Clasificación de directorios por **componentes de ruta** (no substrings):
+   `Images`, `Videos`, `Documents`, `Downloads`, `Music`, `Contacts`, `AppData`.
+3. Exportación de `android_inventory.json` con rutas y tamaños por categoría.
+
+```bash
+# Inventario (no requiere root ni foremost/photorec)
+./fenix-recover.sh --android=auto --acquire-only -o ~/inventario_android
+
+# Adquisición + recuperación
+sudo ./fenix-recover.sh --android=auto -i /dev/sdb -o ~/recuperado
+```
+
+Módulo directo (sin orquestador):
+
+```bash
+python3 fenix-acquire.py --source adb --dest ./pull --sizes \
+  --json inventario.json
+python3 fenix-acquire.py --root /ruta/local --sizes --json inventario.json
+```
+
+El código original del proyecto importado queda en `modules/android-acquire/`
+como referencia histórica.
 
 ## Estructura de salida
 
@@ -168,6 +218,7 @@ recovery_20260721_1430/
 - Los nombres originales de archivo NO se pueden recuperar (el carvado ignora el filesystem)
 - Para corrupción severa, usar `--ddrescue` primero
 - Este script no modificará el dispositivo de origen
+- Extrae datos solo de dispositivos propios o con **autorización explícita** del dueño
 
 ## Tests / CI
 

@@ -1,5 +1,8 @@
 # android-dumper
 
+> **Importado a `fenix-recover`** como fase de adquisición (`fenix-acquire.py`).
+> Este directorio se conserva solo como referencia histórica del proyecto original.
+
 Script en Python que escanea el almacenamiento de un dispositivo Android y **lista los directorios de datos por categoría** (imágenes, videos, documentos, descargas, música, contactos y datos de aplicaciones).
 
 [![Python](https://img.shields.io/badge/Python-3-blue)](https://python.org)
